@@ -1,5 +1,5 @@
-/* Keeps the screens of Kwenta Ko on the phone, so it opens without internet. It never stores your records or requests to Google. */
-const NAME = 'kk-2.7', FONTS = 'kk-fonts', SHELL = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+/* Keeps the starter page of Kwenta Ko on the phone, so it opens without internet. It never stores your records or requests to Google. */
+const NAME = 'kk-start-1', FONTS = 'kk-fonts', SHELL = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 addEventListener('install', e => { skipWaiting(); e.waitUntil(caches.open(NAME).then(c => c.addAll(SHELL))); });
 addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('kk-') && n !== NAME && n !== FONTS).map(n => caches.delete(n)))).then(() => clients.claim())));
 addEventListener('fetch', e => {
