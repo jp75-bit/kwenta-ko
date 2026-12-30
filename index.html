@@ -69,7 +69,7 @@ label.f .amt{height:66px;font:700 34px 'Inter Tight',Inter,sans-serif;padding:0 
 .rb{align-items:center}.track{height:10px;border-radius:3px;background:var(--tab);overflow:hidden}.track i{display:block;height:100%}
 .lite{background:none;border-color:#6d8078;color:#fff}.tglink{display:flex;align-items:center;justify-content:center;text-decoration:none}.cat{border-bottom:1px solid var(--line)}.part{width:116px;text-align:right;font-weight:600;flex:none}
 .err{color:var(--late);font-weight:600}
-.err:empty{display:none}
+.err:empty{display:none}.sb{min-height:44px;padding:0 12px;flex:none}
 #net{position:sticky;top:0;z-index:8;background:var(--go);color:var(--ink);padding:8px 20px;font-size:14px;font-weight:600;text-align:center}#net:empty{display:none}#net.q{background:var(--tab)}
 #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;max-width:90vw;z-index:9}
 #toast:empty{display:none}
@@ -424,14 +424,16 @@ function refill(d) { let pool = d.payments.reduce((t, p) => t + p.amt, 0); d.due
 function local(S, q) {
   const x = q.x;
   if (q.action === 'addDebt' && !S.debts.some(d => d.id === x.id)) {
-    const done = x.split ? Number(x.paid) : 0, d = Object.assign({ id: x.id, side: x.side, payments: [], only: !!x.only }, q.view);
+    const done = x.split ? Number(x.paid) : 0, d = Object.assign({ id: x.id, side: x.side, payments: [], only: !!x.only, since: x.since || '' }, q.view);
     d.dues = d.dues.map(u => ({ id: x.id + '-' + u.no, no: u.no, date: u.date, amt: u.amt, prior: u.no <= done, left: u.no <= done ? 0 : u.amt, days: apart(S.today, u.date) }));
     recount(d); S.debts.push(d);
-    if (x.cash && !x.only && S.cats.length) S.money.push(...kkMoneyRows_({ id: x.id, type: x.side === 'owe' ? 'borrow' : 'lend', date: S.today, amount: x.amount, what: d.person + ', ' + d.what }, S.who, ''));
+    if (x.cash && !x.only && S.cats.length) S.money.push(...kkMoneyRows_({ id: x.id, type: x.side === 'owe' ? 'borrow' : 'lend', date: x.since || S.today, amount: x.amount, what: d.person + ', ' + d.what }, S.who, ''));
   }
   if (q.action === 'pay') { const d = S.debts.find(d => d.id === x.debt); if (d && !d.payments.some(p => p.id === x.id)) { d.payments.push({ id: x.id, date: x.date, amt: x.amount, method: x.method, note: x.note, by: S.who, env: !!x.env && !d.only }); if (x.env && x.cover) S.money.push(...kkMoneyRows_({ id: x.id, date: x.date, parts: [{ from: x.cover.from, to: 'd-' + d.id, amt: x.cover.amt }] }, S.who, '')); d.payments.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0); refill(d); } }
   if (q.action === 'undoPay') { const d = S.debts.find(d => d.payments.some(p => p.id === x.id)); if (d) { d.payments = d.payments.filter(p => p.id !== x.id); refill(d); } S.money = S.money.filter(m => m.ref !== x.id); }
   if (q.action === 'entry' && !S.money.some(m => m.id === x.id || m.ref === x.id)) S.money.push(...kkMoneyRows_(x, S.who, ''));
+  if (q.action === 'editEntry') { const i = S.money.findIndex(m => m.id === x.id), o = S.money[i]; if (o) { S.money = S.money.filter(m => m.id !== x.id && m.ref !== x.id); S.money.splice(Math.min(i, S.money.length), 0, ...kkMoneyRows_(x, o.by, o.at)); } }
+  if (q.action === 'editPay') { const d = S.debts.find(d => d.payments.some(p => p.id === x.id)); if (d) { Object.assign(d.payments.find(p => p.id === x.id), { date: x.date, amt: x.amount, method: x.method, note: x.note, env: !!x.env && !d.only }); d.payments.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0); refill(d); S.money = S.money.filter(m => m.ref !== x.id); if (x.env && x.cover) S.money.push(...kkMoneyRows_({ id: x.id, date: x.date, parts: [{ from: x.cover.from, to: 'd-' + d.id, amt: x.cover.amt }] }, S.who, '')); } }
   if (q.action === 'undoEntry') S.money = S.money.filter(m => m.id !== x.id && m.ref !== x.id);
   S.saved = false;
 }
@@ -452,7 +454,7 @@ async function flush() {
 }
 /** Puts newer data on the screen without touching a form that is being filled in. */
 function show(d) {
-  const sig = () => JSON.stringify([D && D.debts, D && D.saved, D && D.cats, D && D.money.length, D && D.set]), old = sig(); take(d);
+  const sig = () => JSON.stringify([D && D.debts, D && D.saved, D && D.cats, D && D.money.map(m => [m.id, m.date, m.from, m.to, m.amt, m.what, m.note, m.method]), D && D.set]), old = sig(); take(d);
   if (!okView(V)) return go({ v: 'home' }, true);
   if (['home', 'person', 'env', 'log', 'report'].includes(V.v) && sig() !== old) render();
 }
@@ -470,12 +472,18 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && D 
 function go(v, back) {
   const form = ['add', 'pay', 'edit', 'due', 'income', 'assign', 'expense', 'move', 'fix', 'cats'].includes(V.v);   // the phone's Back button skips a form that was already left
   V = v; F = {};
-  if (v.v === 'add') F = { id: newId(), side: v.side || 'owe', person: v.person || '', what: '', raw: '', pad: true, fee: '', split: false, mode: 'total', count: '6', freq: 'month', every: '10', paid: '0', first: D.today, note: '', inc: !D.set.only, cash: false };
-  if (v.v === 'pay') { const d = debt(v.id), u = d.dues.find(x => x.left > 0); F = { id: newId(), raw: String(u.left / 100), pad: false, date: D.today, fresh: true, env: hasEnv() && !d.only }; }
+  if (v.v === 'add') F = { id: newId(), side: v.side || 'owe', person: v.person || '', what: '', raw: '', pad: true, fee: '', split: false, mode: 'total', count: '6', freq: 'month', every: '10', paid: '0', first: D.today, note: '', inc: !D.set.only, cash: false, since: D.today };
+  if (v.v === 'pay' && v.eid) { const y = debt(v.id).payments.find(p => p.id === v.eid), c = D.money.find(m => m.ref === v.eid); F = { id: v.eid, eid: v.eid, raw: String(y.amt / 100), pad: false, date: y.date, fresh: true, method: y.method, note: y.note, env: !!y.env, cover: c ? c.from : '' }; }
+  else if (v.v === 'pay') { const d = debt(v.id), u = d.dues.find(x => x.left > 0); F = { id: newId(), raw: String(u.left / 100), pad: false, date: D.today, fresh: true, env: hasEnv() && !d.only }; }
   if (['income', 'assign', 'expense', 'move', 'fix'].includes(v.v)) F = { id: newId(), raw: '', pad: true, date: D.today, what: '', note: '', edit: {}, env: v.env || (okEnv(store.get('kkE')) ? store.get('kkE') : ''), method: store.get('kkP') || 'GCash', from: v.env || FREE, to: v.env ? FREE : (liveCats()[0] || {}).id };
   if (v.v === 'expense' && v.env) { const c = D.cats.find(x => x.id === v.env); if (c && (c.kind === 'bill' || c.kind === 'year') && c.amt) { F.raw = String(c.amt / 100); F.fresh = true; F.pad = false; } }
   if (v.v === 'expense' && v.rep) repeat(v.rep);
-  if (v.v === 'search') F = { q: '', old: null };
+  if (v.eid && v.v !== 'pay') {                                     // editing a saved entry: the form starts with what was saved
+    const m = D.money.find(x => x.id === v.eid), parts = D.money.filter(x => x.ref === v.eid);
+    Object.assign(F, { id: m.id, eid: m.id, raw: String(m.amt / 100), pad: false, fresh: true, date: m.date, what: m.what || '', note: m.note || '', method: m.method || F.method, env: okEnv(m.from) ? m.from : '', from: m.from, to: m.to, cover: parts.length ? parts[0].from : '' });
+    if (v.v === 'income') { envList(budget(cur())).forEach(e => { F.edit[e.id] = '0'; }); parts.forEach(x => { F.edit[x.to] = String(x.amt / 100); }); }
+  }
+  if (v.v === 'search') F = { q: v.q || '', old: null };
   if (v.v === 'cats') F = { list: D.cats.length ? liveCats().map(c => ({ id: c.id, name: c.name, kind: c.kind, amt: c.amt ? String(c.amt / 100) : '', day: c.day, left: c.left, goal: c.goal ? String(c.goal / 100) : '', until: c.until })) : START.map(c => ({ id: newId(), name: c[0], kind: c[1], amt: c[2] || '', day: '', left: '', goal: '', until: '' })) };
   if (v.v === 'due') { const u = dueOf(v.id); F = { raw: String(u.amt / 100), pad: false, fresh: true }; }
   if (v.v === 'set') { F = Object.assign({}, D.set); if (D.edit && !files) loadFiles(); }
@@ -483,7 +491,7 @@ function go(v, back) {
   render(); scrollTo(0, 0);
 }
 try { google.script.history.setChangeHandler(e => { if (D) { const v = e.state || { v: 'home' }; go(okView(v) ? v : { v: 'home' }, true); } }); } catch (e) { /* not available here */ }
-function okView(v) { return v.v === 'pay' || v.v === 'edit' ? !!debt(v.id) && (v.v === 'edit' || debt(v.id).left > 0) : v.v === 'due' ? !!dueOf(v.id) : v.v === 'person' ? D.debts.some(d => key(d.person) === v.k) : v.v === 'env' ? okEnv(v.id) || v.id.startsWith('d-') && !!debt(v.id.slice(2)) : ['income', 'assign', 'expense', 'move', 'fix', 'log', 'report', 'search'].includes(v.v) ? hasEnv() && (!v.env || okEnv(v.env)) : true; }
+function okView(v) { return v.v === 'pay' || v.v === 'edit' ? !!debt(v.id) && (v.v === 'edit' || (v.eid ? debt(v.id).payments.some(p => p.id === v.eid) : debt(v.id).left > 0)) : v.v === 'due' ? !!dueOf(v.id) : v.v === 'person' ? D.debts.some(d => key(d.person) === v.k) : v.v === 'env' ? okEnv(v.id) || v.id.startsWith('d-') && !!debt(v.id.slice(2)) : ['income', 'assign', 'expense', 'move', 'fix', 'log', 'report', 'search'].includes(v.v) ? hasEnv() && (!v.eid || D.money.some(m => m.id === v.eid)) && (!v.env || okEnv(v.env)) : true; }
 const okEnv = id => id === FREE || kkAlive_(D.cats, D.debts).has(id);
 const debt = id => D.debts.find(d => d.id === id);
 const dueOf = id => { for (const d of D.debts) for (const u of d.dues) if (u.id === id) return u; };
@@ -549,18 +557,20 @@ function personView() {
   return '<div class="top"><button class="link" data-a="home">‹ Back</button></div><div class="pad" style="padding-bottom:28px"><div><p class="b" style="font-size:18px">' + esc(ds[0].person) + '</p><p class="sm soft">' + (net > 0 ? 'I still owe' : net < 0 ? 'Still owes me' : 'No balance') + '</p><h1 class="num ' + (net >= 0 ? 'owe' : 'me') + '" style="font-size:44px;line-height:1.1">' + peso(Math.abs(net)) + '</h1></div>' +
     ds.map(debtCard).join('') + (D.edit ? '<button class="link ul" data-a="addTo" data-k="' + esc(ds[0].person) + '" data-s="' + ds[0].side + '">Add another debt with ' + esc(ds[0].person) + '</button>' : '') + '</div>';
 }
+const ago = s => { const n = apart(s, D.today); return n < 1 ? ' (today)' : n < 60 ? ' (' + many(n, 'day') + ' ago)' : n < 730 ? ' (about ' + many(Math.round(n / 30.4), 'month') + ' ago)' : ' (about ' + many(Math.round(n / 365), 'year') + ' ago)'; };
 function debtCard(d) {
   const all = V.all === d.id, u = d.dues, first = u.findIndex(x => x.left > 0), from = all || u.length <= 8 ? 0 : Math.max(0, first < 0 ? u.length - 6 : first - 1), show = all || u.length <= 8 ? u : u.slice(from, from + 6);
   const st = x => x.left === 0 ? [x.prior ? 'Paid before the app' : 'Paid', 'soft'] : x.days < 0 ? [many(-x.days, 'day') + ' late', 'late'] : x.days === 0 ? ['Due today', 'owe b'] : x.days <= 7 ? ['Due in ' + many(x.days, 'day'), 'owe'] : ['Not yet due', 'soft'];
   return '<section class="card"><div class="row"><h2>' + esc(d.what) + '</h2>' + (D.edit ? '<button class="link" data-a="edit" data-k="' + d.id + '">Edit</button>' : '') + '</div>' +
     '<div class="row"><span class="b ' + d.side + '">' + (d.side === 'owe' ? 'I owe ' : 'Owes me ') + peso(d.left) + '</span><span class="sm soft r">' + peso(d.total) + ' · ' + esc(d.freq) + '</span></div>' +
     '<div class="bar" aria-hidden="true"><i style="width:' + Math.round((d.total - d.left) / d.total * 100) + '%"></i></div><p class="sm soft">' + (d.n > 1 ? d.done + ' of ' + d.n + ' paid · ' : '') + peso(d.total - d.left) + ' paid so far</p>' +
+    (d.since ? '<p class="sm soft">' + (d.side === 'owe' ? 'Borrowed ' : 'Lent ') + full(d.since) + (d.left > 0 ? ago(d.since) : '') + '</p>' : D.edit && d.left > 0 ? '<p class="sm soft">No date ' + (d.side === 'owe' ? 'borrowed' : 'lent') + ' yet. Tap Edit to add it.</p>' : '') +
     (d.only && hasEnv() ? '<p class="sm soft">Tracked only, not in your envelopes.</p>' : '') + (d.note ? '<p class="sm" style="overflow-wrap:anywhere">' + esc(d.note) + '</p>' : '') +
     (d.left > 0 && D.edit ? '<button class="go" data-a="pay" data-k="' + d.id + '">' + (d.side === 'owe' ? 'Record payment' : 'Record money received') + '</button>' : '') +
     '<div>' + show.map(x => { const s = st(x), can = D.edit && x.left > 0, t = can ? 'button' : 'div'; return '<' + t + ' class="item due"' + (can ? ' data-a="due" data-k="' + x.id + '" aria-label="Change due ' + x.no + ', ' + full(x.date) + '"' : '') + ' style="display:grid;border-bottom:0;border-top:1px solid var(--line)"><span class="soft">' + x.no + '</span><span><span class="b">' + full(x.date) + '</span><br><span class="sm ' + s[1] + '">' + s[0] + (x.left && x.left < x.amt ? ' · ' + peso(x.left) + ' left' : '') + '</span></span><span class="b">' + peso(x.amt) + '</span></' + t + '>'; }).join('') + '</div>' +
     (u.length > 8 ? '<button class="link ul" data-a="all" data-k="' + d.id + '">' + (all ? 'Show fewer dues' : 'Show all ' + u.length + ' dues') + '</button>' : '') +
     (D.edit && d.left > 0 ? '<p class="sm soft">Tap an unpaid due to change its date or amount.</p>' : '') +
-    (d.payments.length ? '<div><h2 style="padding:4px 0 8px">Payments</h2>' + d.payments.map(p => '<div class="item" style="border-bottom:0;border-top:1px solid var(--line)"><span><span class="b">' + peso(p.amt) + '</span> <span class="soft">' + full(p.date) + '</span><br><span class="sm soft">' + esc([p.method, p.note, p.env && !d.only ? 'in envelopes' : '', 'by ' + p.by].filter(Boolean).join(' · ')) + '</span></span>' + (D.edit ? '<button class="btn" style="min-height:44px" data-a="undo" data-k="' + p.id + '">Undo</button>' : '') + '</div>').join('') + '</div>' : '') + '</section>';
+    (d.payments.length ? '<div><h2 style="padding:4px 0 8px">Payments</h2>' + d.payments.map(p => '<div class="item" style="border-bottom:0;border-top:1px solid var(--line)"><span><span class="b">' + peso(p.amt) + '</span> <span class="soft">' + full(p.date) + '</span><br><span class="sm soft">' + esc([p.method, p.note, p.env && !d.only ? 'in envelopes' : '', 'by ' + p.by].filter(Boolean).join(' · ')) + '</span></span>' + (D.edit ? '<span class="row" style="gap:8px;flex:none"><button class="btn sb" data-a="edPay" data-k="' + p.id + '">Edit</button><button class="btn sb" data-a="undo" data-k="' + p.id + '">Undo</button></span>' : '') + '</div>').join('') + '</div>' : '') + '</section>';
 }
 
 /* ---------- calculator ---------- */
@@ -615,6 +625,7 @@ function addView() {
   return '<div class="top"><h1>Add debt</h1><button class="link" data-a="back">Cancel</button></div><div class="pad">' +
     seg('side', F.side, [['owe', 'I owe', 'o'], ['me', 'Owed to me', 'm']]) +
     '<div class="two"><label class="f">Person<input data-i="person" list="ppl" maxlength="60" autocomplete="off" value="' + esc(F.person) + '"></label><label class="f">What for<input data-i="what" maxlength="80" autocomplete="off" value="' + esc(F.what) + '"></label></div>' +
+    '<label class="h">' + (F.side === 'owe' ? 'Date borrowed' : 'Date lent') + '<input class="in" type="date" data-i="since" max="' + D.today + '" value="' + esc(F.since) + '"></label>' +
     '<datalist id="ppl">' + [...new Set(D.debts.map(d => d.person))].map(p => '<option value="' + esc(p) + '">').join('') + '</datalist>' +
     amtBox(per ? 'Amount per payment (₱)' : 'Total amount (₱)') +
     '<label class="h" style="font-size:16px">Split into payments<input type="checkbox" data-c="split"' + (F.split ? ' checked' : '') + '></label>' +
@@ -648,18 +659,21 @@ function plan() {
 }
 
 /* ---------- record payment ---------- */
+/** The debt of this form. While editing a payment, it is the debt without that payment. */
+const delBtn = () => F.eid ? '<button class="btn red" type="button" data-a="delE">Delete this ' + (V.v === 'pay' ? 'payment' : 'entry') + '</button>' : '';
+function payDebt() { const d = debt(V.id); if (!F.eid) return d; const c = JSON.parse(JSON.stringify(d)); c.payments = c.payments.filter(p => p.id !== F.eid); refill(c); return c; }
 function payView() {
-  const d = debt(V.id), u = d.dues.find(x => x.left > 0), late = d.dues.filter(x => x.left > 0 && x.days < 0).reduce((t, x) => t + x.left, 0), q = [['This due', u.left]];
+  const d = payDebt(), u = d.dues.find(x => x.left > 0), late = d.dues.filter(x => x.left > 0 && x.days < 0).reduce((t, x) => t + x.left, 0), q = [['This due', u.left]];
   if (late > u.left) q.push(['All late', late]);
   if (d.left > u.left && d.left !== late) q.push(['Pay all', d.left]);
-  return '<div class="top"><h1>' + (d.side === 'owe' ? 'Record payment' : 'Money received') + '</h1><button class="link" data-a="back">Cancel</button></div><div class="pad"><p class="soft">' + (d.side === 'owe' ? 'To ' : 'From ') + esc(d.person) + ' for ' + esc(d.what) + '. Balance ' + peso(d.left) + '.</p>' +
+  return '<div class="top"><h1>' + (F.eid ? 'Edit payment' : d.side === 'owe' ? 'Record payment' : 'Money received') + '</h1><button class="link" data-a="back">Cancel</button></div><div class="pad"><p class="soft">' + (d.side === 'owe' ? 'To ' : 'From ') + esc(d.person) + ' for ' + esc(d.what) + '. Balance ' + peso(d.left) + '.</p>' +
     amtBox('Amount (₱)') + '<div class="chips">' + q.map(x => '<button data-a="quick" data-k="' + x[1] + '">' + x[0] + ' ' + peso(x[1]) + '</button>').join('') + '</div>' +
     '<div class="two"><label class="f">Date paid<input type="date" data-i="date" value="' + F.date + '"></label><label class="f">Paid by<select data-i="method">' + ['GCash', 'Cash', 'Bank transfer', 'Maya', 'Card', 'Other'].map(m => '<option' + (F.method === m ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></label></div>' +
-    '<label class="f">Note (optional)<input data-i="note" maxlength="200" autocomplete="off" value="' + esc(F.note) + '"></label><div class="card" style="gap:6px" aria-live="polite"><div class="row"><span class="b">Balance after this</span><span class="num" style="font-size:24px" id="bal"></span></div><p class="soft" id="eff"></p></div>' + (hasEnv() && !d.only ? '<div class="card" style="gap:4px"><label class="h">' + (d.side === 'owe' ? 'Take it from my envelopes' : 'Add it to my money') + '<input type="checkbox" data-c="env"' + (F.env ? ' checked' : '') + '></label><p class="sm soft" id="envT"></p><div id="envC"></div></div>' : '') + '</div>' +
-    '<div class="foot"><p class="err" id="err" role="alert" style="padding-bottom:8px"></p><button class="go" data-a="savePay">Save payment</button></div>';
+    '<label class="f">Note (optional)<input data-i="note" maxlength="200" autocomplete="off" value="' + esc(F.note) + '"></label>' + delBtn() + '<div class="card" style="gap:6px" aria-live="polite"><div class="row"><span class="b">Balance after this</span><span class="num" style="font-size:24px" id="bal"></span></div><p class="soft" id="eff"></p></div>' + (hasEnv() && !d.only ? '<div class="card" style="gap:4px"><label class="h">' + (d.side === 'owe' ? 'Take it from my envelopes' : 'Add it to my money') + '<input type="checkbox" data-c="env"' + (F.env ? ' checked' : '') + '></label><p class="sm soft" id="envT"></p><div id="envC"></div></div>' : '') + '</div>' +
+    '<div class="foot"><p class="err" id="err" role="alert" style="padding-bottom:8px"></p><button class="go" data-a="savePay">' + (F.eid ? 'Save changes' : 'Save payment') + '</button></div>';
 }
 function payInfo() {
-  const d = debt(V.id), v = calc(F.raw);
+  const d = payDebt(), v = calc(F.raw);
   let t = '', pool = v || 0; const done = [];
   if (v === null) t = 'Check the amount. This sum does not work.';
   else if (!v) t = 'Enter an amount.';
@@ -681,7 +695,7 @@ function payInfo() {
 /* ---------- edit ---------- */
 function editView() {
   const d = debt(V.id);
-  return '<div class="top"><h1>Edit debt</h1><button class="link" data-a="back">Cancel</button></div><div class="pad"><label class="f">Person<input id="eP" maxlength="60" value="' + esc(d.person) + '"></label><label class="f">What for<input id="eW" maxlength="80" value="' + esc(d.what) + '"></label><label class="f">Note (optional)<input id="eN" maxlength="200" value="' + esc(d.note) + '"></label>' + (hasEnv() ? '<label class="h">Include in my envelopes<input id="eO" type="checkbox"' + (d.only ? '' : ' checked') + '></label><p class="sm soft">Turn this off for business debts that you settle in the business sheet. The debt is still tracked and reminded.</p>' : '') +
+  return '<div class="top"><h1>Edit debt</h1><button class="link" data-a="back">Cancel</button></div><div class="pad"><label class="f">Person<input id="eP" maxlength="60" value="' + esc(d.person) + '"></label><label class="f">What for<input id="eW" maxlength="80" value="' + esc(d.what) + '"></label><label class="f">' + (d.side === 'owe' ? 'Date borrowed' : 'Date lent') + '<input id="eS" type="date" max="' + D.today + '" value="' + esc(d.since) + '"></label><label class="f">Note (optional)<input id="eN" maxlength="200" value="' + esc(d.note) + '"></label>' + (hasEnv() ? '<label class="h">Include in my envelopes<input id="eO" type="checkbox"' + (d.only ? '' : ' checked') + '></label><p class="sm soft">Turn this off for business debts that you settle in the business sheet. The debt is still tracked and reminded.</p>' : '') +
     '<p class="soft">To change a date or amount, go back and tap that due.</p><button class="btn red" data-a="delDebt">Delete this debt</button></div><div class="foot"><p class="err" id="err" role="alert" style="padding-bottom:8px"></p><button class="go" data-a="saveEdit">Save changes</button></div>';
 }
 function dueView() {
@@ -730,7 +744,7 @@ function restoreInfo() {
 /* ---------- taps ---------- */
 const leave = d => go({ v: 'person', k: key(d) });
 const tap = {
-  home: () => go({ v: 'home' }), back: () => { const d = V.v === 'due' ? debtOfDue(V.id) : V.v !== 'env' && V.id && debt(V.id); d ? V.v === 'env' ? homeEnv() : leave(d.person) : V.v === 'expense' && V.env || V.v === 'move' && V.env ? go({ v: 'env', id: V.env }) : ['env', 'log', 'report', 'search', 'income', 'assign', 'expense', 'fix'].includes(V.v) ? homeEnv() : V.v === 'cats' && !V.first ? go({ v: 'set' }) : V.person ? leave(V.person) : go({ v: 'home' }); },
+  home: () => go({ v: 'home' }), back: () => { if (V.ret && okView(V.ret)) return go(V.ret); const d = V.v === 'due' ? debtOfDue(V.id) : V.v !== 'env' && V.id && debt(V.id); d ? V.v === 'env' ? homeEnv() : leave(d.person) : V.v === 'expense' && V.env || V.v === 'move' && V.env ? go({ v: 'env', id: V.env }) : ['env', 'log', 'report', 'search', 'income', 'assign', 'expense', 'fix'].includes(V.v) ? homeEnv() : V.v === 'cats' && !V.first ? go({ v: 'set' }) : V.person ? leave(V.person) : go({ v: 'home' }); },
   add: () => go({ v: 'add' }), addTo: b => go({ v: 'add', person: b.dataset.k, side: b.dataset.s }), set: () => go({ v: 'set' }), person: b => go({ v: 'person', k: b.dataset.k }),
   pay: b => go({ v: 'pay', id: b.dataset.k }), edit: b => go({ v: 'edit', id: b.dataset.k }), due: b => go({ v: 'due', id: b.dataset.k }),
   tab: b => { tab = b.dataset.k; render(); }, paid: () => { showPaid = !showPaid; render(); }, all: b => { V.all = V.all === b.dataset.k ? '' : b.dataset.k; render(); },
@@ -745,23 +759,24 @@ const tap = {
     if (!Number.isInteger(done) || done < 0 || done >= p.length) return err('Payments already made must be from 0 to ' + (p.length - 1) + '.');
     if (f < 0) return err('Check the interest or fee.');
     if (p.some(u => u.amt < 1)) return err('The amount is too small for that many payments.');
+    if (F.since > D.today) return err('The date ' + (F.side === 'owe' ? 'borrowed' : 'lent') + ' cannot be in the future.');
     const who = tidy(F.person, 60), what = tidy(F.what, 80), note = tidy(F.note, 200); if (!who || !what) return err('Check the person and what it is for.');
-    later('addDebt', { id: F.id, side: F.side, person: who, what, note, amount: calc(F.raw), fee: f, split: F.split, mode: F.mode, count: F.count, freq: F.freq, every: F.every, paid: done, first: F.first, only: hasEnv() ? !F.inc : !!D.set.only, cash: hasEnv() && F.inc && F.cash && !(F.split && F.mode === 'per') },
+    later('addDebt', { id: F.id, side: F.side, person: who, what, note, amount: calc(F.raw), fee: f, split: F.split, mode: F.mode, count: F.count, freq: F.freq, every: F.every, paid: done, first: F.first, since: F.since || '', only: hasEnv() ? !F.inc : !!D.set.only, cash: hasEnv() && F.inc && F.cash && !(F.split && F.mode === 'per') },
       { person: who, what, note, freq: !F.split ? 'One time' : F.freq === 'x' ? 'Every ' + Number(F.every) + ' days' : FREQ.find(q => q[0] === F.freq)[1], dues: p });
     showPaid = false; leave(who); toast('Debt added');
   },
   savePay: () => {
-    const d = debt(V.id), v = calc(F.raw);
+    const d = payDebt(), v = calc(F.raw);
     if (!v || v > d.left) return err(v ? 'That is more than the balance.' : 'Check the amount.');
     if (!F.date) return err('Choose the date paid.');
-    const all = v === d.left; later('pay', { id: F.id, debt: d.id, amount: v, date: F.date, method: F.method || 'GCash', note: F.note || '', env: !!F.env, cover: F.env && d.side === 'owe' ? coverOf(shortOf('d-' + d.id, v)) : null });
-    leave(d.person); toast(all ? 'This debt is now fully paid.' : 'Payment recorded');
+    const all = v === d.left; later(F.eid ? 'editPay' : 'pay', { id: F.id, debt: d.id, amount: v, date: F.date, method: F.method || 'GCash', note: F.note || '', env: !!F.env, cover: F.env && d.side === 'owe' ? coverOf(shortOf('d-' + d.id, v)) : null });
+    const ed = F.eid; V.ret ? go(V.ret) : leave(d.person); toast(all ? 'This debt is now fully paid.' : ed ? 'Changes saved' : 'Payment recorded');
   },
   undo: async b => {
     const p = D.debts.flatMap(d => d.payments).find(x => x.id === b.dataset.k);
     if (await ask('Remove the ' + peso(p.amt) + ' payment on ' + full(p.date) + '? The balance goes back up.', 'Remove')) { later('undoPay', { id: p.id }); render(); toast('Payment removed'); }
   },
-  saveEdit: async b => { const n = $('#eP').value; if (await send('editDebt', { id: V.id, person: n, what: $('#eW').value, note: $('#eN').value, only: $('#eO') ? !$('#eO').checked : debt(V.id).only }, b)) { leave(debt(V.id).person); toast('Changes saved'); } },
+  saveEdit: async b => { const n = $('#eP').value; if (await send('editDebt', { id: V.id, person: n, what: $('#eW').value, note: $('#eN').value, since: $('#eS').value, only: $('#eO') ? !$('#eO').checked : debt(V.id).only }, b)) { leave(debt(V.id).person); toast('Changes saved'); } },
   delDebt: async b => {
     const d = debt(V.id);
     if (await ask('Delete ' + d.person + ', ' + d.what + ', with its ' + many(d.payments.length, 'payment') + '? A backup is saved first.', 'Delete') && await send('deleteDebt', { id: d.id }, b)) { files = null; go({ v: 'home' }); toast('Debt deleted'); }
@@ -796,7 +811,8 @@ function envName(id) {
 }
 /** Everything about one month: balance, spent and put in, per envelope. */
 function budget(m) {
-  const E = kkEntries_(D.debts, D.money), b = { m, E, bal: kkBal_(m >= cur() ? E : E.filter(e => e.date <= m + '-31'), D.open, kkAlive_(D.cats, D.debts)), spent: {}, put: {}, income: 0, out: 0 };
+  const L = F.eid && V.v === 'pay' ? D.debts.map(d => d.id === V.id ? payDebt() : d) : D.debts;   // while editing, numbers are as if the entry was not there yet
+  const E = kkEntries_(L, F.eid ? D.money.filter(x => x.id !== F.eid && x.ref !== F.eid) : D.money), b = { m, E, bal: kkBal_(m >= cur() ? E : E.filter(e => e.date <= m + '-31'), D.open, kkAlive_(D.cats, L)), spent: {}, put: {}, income: 0, out: 0 };
   const add = (o, k, n) => { if (k) o[k] = (o[k] || 0) + n; };
   E.filter(e => e.date.slice(0, 7) === m).forEach(e => {
     if (e.type === 'income') b.income += e.amt;
@@ -886,14 +902,14 @@ function entryRows(list, env, find) {
     if (!env && part) {
       if (all.has(e.ref) || seen.has(e.ref)) return;
       seen.add(e.ref); const g = list.filter(x => x.ref === e.ref);
-      rows.push({ t: 'Assigned to ' + many(g.length, 'envelope'), amt: g.reduce((t, x) => t + x.amt, 0), c: '', s: '', d: e.date, u: e.ref, by: e.by }); return;
+      rows.push({ t: 'Assigned to ' + many(g.length, 'envelope'), amt: g.reduce((t, x) => t + x.amt, 0), c: '', s: '', d: e.date, u: e.ref, e, by: e.by }); return;
     }
     const plus = env ? e.to === env : !e.from, minus = env ? e.from === env : !e.to, p = part && budget(cur()).E.find(x => x.id === e.ref);
     rows.push({ t: part ? p ? (p.type === 'income' ? 'From income: ' : 'For: ') + label(p) : 'Assigned' : label(e), amt: e.amt, c: plus ? 'me' : minus ? 'owe' : '', s: plus ? '+' : minus ? '−' : '', d: e.date,
       m: [e.type === 'move' ? env ? (plus ? 'from ' + envName(e.from) : 'to ' + envName(e.to)) : envName(e.from) + ' to ' + envName(e.to) : !env && e.from && e.what && e.type === 'expense' ? envName(e.from) : '', e.method, e.note].filter(Boolean).join(' · '),
       e, u: find && e.date < D.from ? '' : part ? p ? '' : e.ref : e.type === 'borrow' || e.type === 'lend' ? '' : e.id, pay: e.type === 'pay' || e.type === 'back', by: e.by });
   });
-  return rows.length ? '<div class="list">' + rows.map(x => '<div class="item"><span><span class="b">' + x.t + '</span><br><span class="sm soft">' + esc([find ? full(x.d) : day(x.d), x.m].filter(Boolean).join(' · ')) + '</span></span><span class="row" style="gap:10px"><span class="b r ' + x.c + '">' + x.s + peso(x.amt) + '</span>' + (find && D.edit && x.e.type === 'expense' ? '<button class="btn" style="min-height:44px;padding:0 12px" data-a="redo" data-k="' + x.e.id + '">Repeat</button>' : D.edit && x.u ? '<button class="btn" style="min-height:44px;padding:0 12px" data-a="' + (x.pay ? 'undo' : 'undoE') + '" data-k="' + x.u + '">Undo</button>' : '') + '</span></div>').join('') + '</div>' : '<p class="soft">No entries yet.</p>';
+  return rows.length ? '<div class="list">' + rows.map(x => '<div class="item"><span><span class="b">' + x.t + '</span><br><span class="sm soft">' + esc([find ? full(x.d) : day(x.d), x.m].filter(Boolean).join(' · ')) + '</span></span><span class="row" style="gap:10px"><span class="b r ' + x.c + '">' + x.s + peso(x.amt) + '</span>' + (!D.edit ? '' : x.u && ['expense', 'income', 'move', 'pay', 'back'].includes(x.e.type) && !x.e.ref ? '<button class="btn sb" data-a="' + (x.pay ? 'edPay' : 'edE') + '" data-k="' + x.u + '">Edit</button>' : x.u ? '<button class="btn sb" data-a="undoE" data-k="' + x.u + '">Undo</button>' : find && x.e.type === 'expense' ? '<button class="btn sb" data-a="redo" data-k="' + x.e.id + '">Repeat</button>' : '') + '</span></div>').join('') + '</div>' : '<p class="soft">No entries yet.</p>';
 }
 /* ---------- search ---------- */
 function searchView() { return head('Search', 'Done') + '<div class="pad" style="padding-bottom:28px"><label class="f">Name, envelope, amount or date<input data-i="q" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(F.q) + '"></label><p class="sm soft">Examples: puregold, gas nov, 1250</p><p class="err" id="err" role="alert"></p><div id="found" class="stack" aria-live="polite"></div></div>'; }
@@ -952,14 +968,14 @@ const dateMethod = l => '<div class="two"><label class="f">' + (l || 'Date') + '
 const noteBox = () => '<label class="f">Note (optional)<input data-i="note" maxlength="200" autocomplete="off" value="' + esc(F.note) + '"></label>';
 function incomeView() {
   const as = V.v === 'assign';
-  return head(as ? 'Assign money' : 'Add income') + '<div class="pad">' + (as ? '<p class="soft">You have ' + peso(budget(cur()).bal[FREE]) + ' that is not assigned yet.</p>' :
+  return head(as ? 'Assign money' : F.eid ? 'Edit income' : 'Add income') + '<div class="pad">' + (as ? '<p class="soft">You have ' + peso(budget(cur()).bal[FREE]) + ' that is not assigned yet.</p>' :
     amtBox('Amount received (₱)') + '<div class="two"><label class="f">From<input data-i="what" list="src" maxlength="80" autocomplete="off" value="' + esc(F.what) + '"></label><label class="f">Date<input type="date" data-i="date" value="' + F.date + '"></label></div><datalist id="src">' + [...new Set(D.money.filter(m => m.type === 'income' && m.what).map(m => m.what))].map(w => '<option value="' + esc(w) + '">').join('') + '</datalist>') +
-    '<div class="row"><h2>Where it goes</h2><button class="link ul" data-a="refill">Fill again</button></div><div id="parts"></div><button class="link ul" data-a="allEnv">' + (F.all ? 'Show only what needs money' : 'Show all envelopes') + '</button><div class="card" style="gap:6px" aria-live="polite"><div class="row"><span class="b">Not assigned yet</span><span class="num" style="font-size:24px" id="rest"></span></div><p class="soft" id="restT"></p></div>' + (as ? '' : noteBox()) + '</div>' + foot(as ? 'Save' : 'Save income', 'saveIn');
+    '<div class="row"><h2>Where it goes</h2><button class="link ul" data-a="refill">Fill again</button></div><div id="parts"></div><button class="link ul" data-a="allEnv">' + (F.all ? 'Show only what needs money' : 'Show all envelopes') + '</button><div class="card" style="gap:6px" aria-live="polite"><div class="row"><span class="b">Not assigned yet</span><span class="num" style="font-size:24px" id="rest"></span></div><p class="soft" id="restT"></p></div>' + (as ? '' : noteBox()) + delBtn() + '</div>' + foot(as ? 'Save' : F.eid ? 'Save changes' : 'Save income', 'saveIn');
 }
 const inAmount = () => V.v === 'assign' ? Math.max(0, budget(cur()).bal[FREE]) : calc(F.raw) || 0;
 function partsShow(only) {
   const a = inAmount(), s = share(a, V.v === 'income');
-  if (!only) $('#parts').innerHTML = '<div class="list">' + (s.rows.filter(e => F.all || e.pct || e.need || e.mine).map(e => '<label class="item"><span><span class="b">' + esc(e.name) + '</span><br><span class="sm soft" data-w="' + e.id + '"></span></span><input class="in part" type="number" inputmode="decimal" min="0" step="0.01" data-e="' + e.id + '" aria-label="Amount for ' + esc(e.name) + '" value="' + (e.mine ? esc(F.edit[e.id]) : e.n / 100) + '"></label>').join('') || '<p class="item soft">Every envelope has what it needs this month. The money stays in Not assigned yet, or tap Show all envelopes.</p>') + '</div>';
+  if (!only) $('#parts').innerHTML = '<div class="list">' + (s.rows.filter(e => F.all || e.pct || e.need || (e.mine && (e.n || !F.eid))).map(e => '<label class="item"><span><span class="b">' + esc(e.name) + '</span><br><span class="sm soft" data-w="' + e.id + '"></span></span><input class="in part" type="number" inputmode="decimal" min="0" step="0.01" data-e="' + e.id + '" aria-label="Amount for ' + esc(e.name) + '" value="' + (e.mine ? esc(F.edit[e.id]) : e.n / 100) + '"></label>').join('') || '<p class="item soft">Every envelope has what it needs this month. The money stays in Not assigned yet, or tap Show all envelopes.</p>') + '</div>';
   s.rows.forEach(e => {
     const w = $('[data-w="' + e.id + '"]'), i = $('[data-e="' + e.id + '"]');
     if (w) w.textContent = e.pct ? e.pct / 100 + '% of ' + peso(a) : e.need ? 'Needs ' + peso(e.need) + (e.n >= e.need ? ', filled' : e.n ? ', ' + peso(e.need - e.n) + ' short' : '') + (e.due ? ' · ' + e.due : '') : 'Has what it needs';
@@ -978,10 +994,10 @@ function coverBox(short, target) {
 function coverOf(short) { const n = F.cover && short > 0 ? Math.min(short, Math.max(0, budget(cur()).bal[F.cover] || 0)) : 0; return n > 0 ? { from: F.cover, amt: n } : null; }
 const shortOf = (env, v) => env === FREE ? 0 : Math.max(0, v - Math.max(0, budget(cur()).bal[env] || 0));
 function expenseView() {
-  const rp = repeats();
-  return head('Add expense') + '<div class="pad">' + (rp.length ? '<div class="stack"><h2>Repeat</h2><div class="scroller">' + rp.map((e, i) => '<button type="button" class="btn" data-a="rep" data-k="' + i + '"><span>' + esc(e.what || envName(e.from)) + '</span><br><span class="sm soft">' + peso(e.amt) + '</span></button>').join('') + '</div></div>' : '') + amtBox('Amount (₱)') + '<div class="stack"><h2>Envelope</h2><div class="chips">' + liveCats().map(c => [c.id, c.name]).concat([[FREE, 'Not assigned']]).map(x => '<button type="button" data-f="env" data-k="' + x[0] + '" aria-pressed="' + (F.env === x[0]) + '">' + esc(x[1]) + '</button>').join('') + '</div></div>' +
+  const rp = F.eid ? [] : repeats();
+  return head(F.eid ? 'Edit expense' : 'Add expense') + '<div class="pad">' + (rp.length ? '<div class="stack"><h2>Repeat</h2><div class="scroller">' + rp.map((e, i) => '<button type="button" class="btn" data-a="rep" data-k="' + i + '"><span>' + esc(e.what || envName(e.from)) + '</span><br><span class="sm soft">' + peso(e.amt) + '</span></button>').join('') + '</div></div>' : '') + amtBox('Amount (₱)') + '<div class="stack"><h2>Envelope</h2><div class="chips">' + liveCats().map(c => [c.id, c.name]).concat([[FREE, 'Not assigned']]).map(x => '<button type="button" data-f="env" data-k="' + x[0] + '" aria-pressed="' + (F.env === x[0]) + '">' + esc(x[1]) + '</button>').join('') + '</div></div>' +
     '<div class="card" style="gap:6px" aria-live="polite"><div class="row"><span class="b" id="xL"></span><span class="num" style="font-size:24px" id="xN"></span></div><p class="soft" id="xT"></p><div id="xC"></div></div>' +
-    '<label class="f">What (optional)<input data-i="what" maxlength="80" autocomplete="off" value="' + esc(F.what) + '"></label>' + dateMethod() + noteBox() + '</div>' + foot('Save expense', 'saveEx');
+    '<label class="f">What (optional)<input data-i="what" maxlength="80" autocomplete="off" value="' + esc(F.what) + '"></label>' + dateMethod() + noteBox() + delBtn() + '</div>' + foot(F.eid ? 'Save changes' : 'Save expense', 'saveEx');
 }
 function expInfo() {
   const v = calc(F.raw) || 0, has = F.env ? budget(cur()).bal[F.env] || 0 : 0, left = has - v, sh = F.env ? shortOf(F.env, v) : 0;
@@ -990,7 +1006,7 @@ function expInfo() {
 }
 function moveView() {
   const b = budget(cur()).bal, o = [FREE].concat(liveCats().map(c => c.id), myDebts().map(d => 'd-' + d.id)), sel = (k, l) => '<label class="f">' + l + '<select data-i="' + k + '">' + o.map(x => '<option value="' + x + '"' + (F[k] === x ? ' selected' : '') + '>' + esc(envName(x)) + ', ' + peso(b[x] || 0) + '</option>').join('') + '</select></label>';
-  return head('Move money') + '<div class="pad">' + sel('from', 'From') + sel('to', 'To') + amtBox('Amount (₱)') + '</div>' + foot('Move money', 'saveMove');
+  return head(F.eid ? 'Edit move' : 'Move money') + '<div class="pad">' + sel('from', 'From') + sel('to', 'To') + amtBox('Amount (₱)') + (F.eid ? '<label class="h">Date<input class="in" type="date" data-i="date" value="' + F.date + '"></label>' : '') + delBtn() + '</div>' + foot(F.eid ? 'Save changes' : 'Move money', 'saveMove');
 }
 function fixView() {
   return head(V.first ? 'Money I have now' : 'Match my real money', V.first ? 'Later' : '') + '<div class="pad"><p class="soft">' + (V.first ? 'Add up your cash, GCash and bank money for personal use. It is not counted as income, so no tithes are taken. You can share it over your envelopes after this.' : 'Count your real cash, GCash and bank money for personal use. The difference is added to or taken from Not assigned yet.') + '</p>' + amtBox('What I really have (₱)') + '<div class="card" style="gap:6px"><p class="soft" id="fT"></p></div>' + (V.first ? '<p class="soft">Do you have business debts in the app? Open each one, tap Edit, and turn off “Include in my envelopes”.</p>' : '') + '</div>' + foot('Save', 'saveFix');
@@ -1017,7 +1033,9 @@ function catsView() {
 
 /* ---------- envelopes: taps ---------- */
 const homeEnv = () => { mode = 'env'; store.set('kkM', 'env'); month = cur(); go({ v: 'home' }); };
-const entry = (x, msg, then) => { later('entry', x); (then || homeEnv)(); toast(msg); };
+const entry = (x, msg, then) => { const ed = F.eid, ret = V.ret; later(ed ? 'editEntry' : 'entry', x); ed ? ret ? go(ret) : homeEnv() : (then || homeEnv)(); toast(ed ? 'Changes saved' : msg); };
+/** Where to return after editing: the list or envelope that was open, with the same search words. */
+const here = () => V.v === 'home' ? null : Object.assign({}, V, V.v === 'search' ? { q: F.q } : {});
 Object.assign(tap, {
   mode: b => { mode = b.dataset.k; store.set('kkM', mode); month = cur(); go({ v: 'home' }); }, month: b => { month = monthAdd(month, Number(b.dataset.k)); render(); },
   setup: () => go({ v: 'cats', first: true }), cats: () => go({ v: 'cats' }), fix: () => go({ v: 'fix' }), log: () => go({ v: 'log' }), search: () => go({ v: 'search' }), rep: b => { repeat(repeats()[Number(b.dataset.k)]); render(); }, redo: b => { const e = D.money.concat(F.old ? F.old.list : []).find(x => x.id === b.dataset.k); if (e) go({ v: 'expense', rep: { from: e.from, what: e.what, amt: e.amt, method: e.method } }); },
@@ -1035,16 +1053,17 @@ Object.assign(tap, {
   saveEx: () => {
     const v = calc(F.raw), c = F.env && v ? coverOf(shortOf(F.env, v)) : null;
     if (!v) return err('Enter the amount.'); if (!F.env) return err('Choose an envelope.'); if (!F.date) return err('Choose the date.');
-    const was = { env: F.env, now: F.date.slice(0, 7) === cur() };
+    const was = { env: F.env, now: F.date.slice(0, 7) === cur(), t: F.eid ? 'Changes saved. ' : 'Expense added. ' };
     store.set('kkE', F.env); store.set('kkP', F.method);
     entry({ id: F.id, type: 'expense', date: F.date, amount: v, from: F.env, what: F.what.trim(), method: F.method, note: F.note.trim(), parts: c ? [{ from: c.from, to: F.env, amt: c.amt }] : [] }, 'Expense added', V.env ? () => go({ v: 'env', id: V.env }) : null);
     const ec = D.cats.find(q => q.id === was.env), eb = budget(cur()), lv = ec && ec.kind === 'live' && D.set.low && was.now ? kkLowLevel_(eb.bal[ec.id] || 0, eb.spent[ec.id] || 0, D.set.lowPct || 20) : 0;
-    if (lv) toast('Expense added. ' + ec.name + (eb.bal[ec.id] < 0 ? ' is over by ' + peso(-eb.bal[ec.id]) : lv === 2 ? ' is used up' : ' has only ' + peso(eb.bal[ec.id]) + ' left') + '.');
+    if (lv) toast(was.t + ec.name + (eb.bal[ec.id] < 0 ? ' is over by ' + peso(-eb.bal[ec.id]) : lv === 2 ? ' is used up' : ' has only ' + peso(eb.bal[ec.id]) + ' left') + '.');
   },
   saveMove: () => {
     const v = calc(F.raw), h = budget(cur()).bal[F.from] || 0;
     if (!v) return err('Enter the amount.'); if (F.from === F.to) return err('Choose two different envelopes.'); if (v > h) return err(envName(F.from) + ' has only ' + peso(Math.max(0, h)) + '.');
-    entry({ id: F.id, type: 'move', date: D.today, amount: v, from: F.from, to: F.to }, 'Money moved');
+    if (!F.date) return err('Choose the date.');
+    entry({ id: F.id, type: 'move', date: F.date, amount: v, from: F.from, to: F.to }, 'Money moved');
   },
   saveFix: () => {
     const v = calc(F.raw), d = v === null ? 0 : v - budget(cur()).total;
@@ -1057,6 +1076,14 @@ Object.assign(tap, {
     if (!await ask('Mark the goal of ' + n + ' as done? It stops asking for money.' + (h > 0 ? ' Its ' + peso(h) + ' stays in the envelope.' : ''), 'Mark as done')) return;
     const list = liveCats().map(c => ({ id: c.id, name: c.name, kind: c.kind, amt: c.id === id ? 0 : c.amt, day: c.day, left: c.left, goal: c.id === id ? 0 : c.goal, until: c.id === id ? '' : c.until }));
     if (await send('cats', { list }, b)) { render(); toast('Goal done'); }
+  },
+  edE: b => { const m = D.money.find(x => x.id === b.dataset.k); if (m) go({ v: m.type, eid: m.id, ret: here() }); },
+  edPay: b => { const d = D.debts.find(x => x.payments.some(p => p.id === b.dataset.k)); if (d) go({ v: 'pay', id: d.id, eid: b.dataset.k, ret: here() }); },
+  delE: async () => {
+    const pay = V.v === 'pay', id = F.eid, ret = V.ret;
+    if (!await ask('Delete this ' + (pay ? 'payment' : 'entry') + (pay || !D.money.some(m => m.ref === id) ? '?' : ', and what it put in or took from envelopes?'), 'Delete')) return;
+    later(pay ? 'undoPay' : 'undoEntry', { id });
+    ret && okView(ret) ? go(ret) : homeEnv(); toast('Deleted');
   },
   undoE: async b => {
     const id = b.dataset.k, g = D.money.filter(m => m.id === id || m.ref === id), m = g.find(x => x.id === id);
